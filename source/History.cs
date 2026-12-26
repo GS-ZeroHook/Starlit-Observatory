@@ -15,7 +15,7 @@ public class HistoryFile : IDisposable
     class Node { public byte[] Page; public int Start, Length; }
 
     const string AppTable = "{D10CA2FE-6FCF-4F6D-848E-B2E99266FA89}";
-    readonly Stream file; readonly int pageSize; readonly bool small; readonly long pages;
+    readonly Stream file; readonly int pageSize; readonly bool small; readonly long pages; readonly byte[] page;
     readonly Dictionary<int, Table> tables = new Dictionary<int, Table>();
     public int BadPages;
 
@@ -26,7 +26,7 @@ public class HistoryFile : IDisposable
         if (file.Read(head, 0, 512) < 512 || BitConverter.ToUInt32(head, 4) != 0x89ABCDEF) throw new InvalidDataException("not a Windows history database");
         pageSize = BitConverter.ToInt32(head, 236); if (pageSize == 0) pageSize = 4096;
         if (pageSize != 4096 && pageSize != 8192 && pageSize != 16384 && pageSize != 32768) throw new InvalidDataException("unknown page size " + pageSize);
-        small = pageSize <= 8192; pages = file.Length / pageSize;
+        small = pageSize <= 8192; pages = file.Length / pageSize; page = new byte[pageSize];
         ReadCatalog();
     }
     public void Dispose() { file.Dispose(); }
@@ -34,9 +34,9 @@ public class HistoryFile : IDisposable
     byte[] ReadPage(int number)
     {
         if (number <= 0 || number + 2 > pages) return null;
-        byte[] b = new byte[pageSize]; file.Position = (long)(number + 1) * pageSize;
-        int got = 0; while (got < pageSize) { int n = file.Read(b, got, pageSize - got); if (n <= 0) return null; got += n; }
-        return b;
+        file.Position = (long)(number + 1) * pageSize;
+        int got = 0; while (got < pageSize) { int n = file.Read(page, got, pageSize - got); if (n <= 0) return null; got += n; }
+        return page;
     }
     static int U16(byte[] b, int o) { return b[o] | b[o + 1] << 8; }
 
