@@ -88,7 +88,7 @@ namespace Observatory
         DateTime hiddenUntil; string quietFor; volatile string quietMode = "none"; volatile string[] quietList = new string[0]; readonly Busy names = new Busy();        // quietFor: what Stargazer is hidden for right now, or null
         bool Resting { get { return DateTime.UtcNow < hiddenUntil; } }
         bool StarWanted { get { return star.Shown && !Resting && quietFor == null; } }
-        void StarNow() { bool want = StarWanted; if (want != gazer.Visible) { if (want) gazer.Show(); else gazer.Hide(); } StarFeeds(); StarAway(); }
+        void StarNow() { bool want = StarWanted; if (want != gazer.Visible) { if (want) gazer.Show(); else gazer.Hide(); gazer.TidySoon(); } StarFeeds(); StarAway(); }
         void HideForAnHour() { hiddenUntil = DateTime.UtcNow.AddHours(1); StarNow(); }
         string QuietLook()        // away from the window's own thread
         {
