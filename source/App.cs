@@ -115,6 +115,8 @@ namespace Observatory
         TextBlock Text(string n) { return Get<TextBlock>(n); }
         static Visibility Show(bool b) { return b ? Visibility.Visible : Visibility.Collapsed; }
 
+        bool Shown { get { return Window.IsVisible && Window.WindowState != WindowState.Minimized; } }
+        void WindowShownChanged() { if (Shown) { ShowNow(); Writes(); if (metric >= 0 && Get<StackPanel>("PageOverview").IsVisible) DrawGraph(); if (Get<StackPanel>("PageCard").IsVisible) CardPage(); if (Get<StackPanel>("PageDrives").IsVisible) DrivesPage(); } CardFeed(); }
         readonly Application application; readonly StarOptions star = new StarOptions(); readonly Stargazer gazer; bool leaving;
         public Hub(Application a)
         {
@@ -133,7 +135,7 @@ namespace Observatory
             chart.Picked += delegate(DateTime d) { day = d == DateTime.Today ? (DateTime?)null : d; Writes(); };
             ListBox apps = Get<ListBox>("Apps"); apps.SelectionChanged += delegate { if (filling) return; Row r = apps.SelectedItem as Row; app = r == null ? null : r.App; appDrive = r == null ? "" : r.Drive; Days(); FileRows(); }; apps.PreviewMouseWheel += Wheel; Get<ListBox>("Files").PreviewMouseWheel += Wheel; ListBox cl = Get<ListBox>("CardApps"); cl.PreviewMouseWheel += Wheel; cl.SelectionChanged += delegate { if (filling) return; Row r = cl.SelectedItem as Row; cardApp = r == null || r.App == Rest0 ? null : r.App; CardPage(); }; Get<Button>("CardAll").Click += delegate { cardApp = null; CardPage(); };
             Window.DpiChanged += delegate { Window.Dispatcher.BeginInvoke(new Action(delegate { Afresh(Window); }), DispatcherPriority.Loaded); };        // sizes were rounded for the old scaling; without this, text and icons can end up a pixel out of shape
-            Size0(); Window.SourceInitialized += delegate { PutBack(); Paint(); }; Window.Activated += delegate { Rest(false); }; Window.Deactivated += delegate { Rest(true); }; Window.IsVisibleChanged += delegate { if (Window.IsVisible) { Writes(); if (metric >= 0) DrawGraph(); } CardFeed(); };
+            Size0(); Window.SourceInitialized += delegate { PutBack(); Paint(); }; Window.Activated += delegate { Rest(false); }; Window.Deactivated += delegate { Rest(true); }; Window.IsVisibleChanged += delegate { WindowShownChanged(); }; Window.StateChanged += delegate { WindowShownChanged(); };
             Window.Closing += delegate(object o, CancelEventArgs e) { if (leaving) return; KeepPlace(); if (star.Shown || stay) { gazer.TidySoon(); e.Cancel = true; Window.Hide(); if (!star.Shown && !Settings.Yes("tray.told", false)) { Settings.Set("tray.told", true); tray.Tell("Still running", "Starlit Observatory is here in the tray. Right-click the icon for more, or to exit.", null); } } else Quit(); }; application.SessionEnding += delegate { KeepPlace(); leaving = true; SaveLog(); uptime.Save(true); };
             gazer = new Stargazer(star, Window.Resources, delegate { return painted ?? Themes.Resolve(choice, Themes.WindowsUsesDark()); }, delegate { return choice == ThemeChoice.Glass; }, Open, delegate { Get<RadioButton>("GoWrites").IsChecked = true; Open(); }); gazer.Menu = StarMenu; gazer.OpenAt = OpenAt; gazer.Past = PastOf; gazer.Wanted = delegate { return StarWanted; }; gazer.CoverChanged += StarFeeds; tray = new Tray(); gazer.Front = tray.Front; tray.Clicked += Open; tray.Menu += TrayMenu; gazer.Changed += delegate { StarPage(); StarFeeds(); }; StarSetUp(); AlertsSetUp(); AboutSetUp(); TablesSetUp(); ServersSetUp(); QuietSetUp(); BackupSetUp(); StarAway();
             SystemEvents.UserPreferenceChanged += Prefer; Page(0); Paint(); Writes(); meterTimer = new System.Threading.Timer(Measure, null, 200, 2000);
@@ -142,7 +144,7 @@ namespace Observatory
         public void Open() { if (leaving) return; if (!Window.IsVisible) Window.Show(); if (Window.WindowState == WindowState.Minimized) Window.WindowState = WindowState.Normal; Window.Activate(); }
         void Quit()
         {
-            if (leaving) return; KeepPlace(); leaving = true; if (session != null) { session.Stop(); session = null; } SaveLog(); uptime.Save(true); if (meterTimer != null) meterTimer.Dispose(); SystemEvents.UserPreferenceChanged -= Prefer; gazer.Hide(); tray.Dispose(); application.Shutdown();
+            if (leaving) return; KeepPlace(); leaving = true; if (session != null) { session.Stop(); session = null; } SaveLog(); uptime.Save(true); if (meterTimer != null) meterTimer.Dispose(); meters.Dispose(); names.Dispose(); SystemEvents.UserPreferenceChanged -= Prefer; gazer.Hide(); tray.Dispose(); application.Shutdown();
         }
         // The window comes back where it was, at the size it had. The first time it is 1080 by 800, or less on a small screen.
         void Size0() { Rect free = SystemParameters.WorkArea; Window.Width = Math.Max(Window.MinWidth, Math.Min(Window.Width, free.Width - 20)); Window.Height = Math.Max(Window.MinHeight, Math.Min(Window.Height, free.Height - 20)); if (Settings.Get("window", "").Length > 0) Window.WindowStartupLocation = WindowStartupLocation.Manual; }
@@ -206,12 +208,16 @@ namespace Observatory
         static string Rate(double v) { return double.IsNaN(v) ? "–" : Say.Rate(v); }
         void Measured(Reading r)
         {
-            now = r; if (DateTime.Today != log.Day && (session == null || !started)) { try { log.Turn(DateTime.Now); } catch (Exception e) { App.Log("a new day: " + e.Message); } Warnings(); Writes(); } gazer.Take(r); if (r.Card != null) { cards.Take(r.Card, r.Vram, DateTime.Now, Front); CardWatch(); if (Get<StackPanel>("PageCard").IsVisible) CardPage(); } WeatherTime(); UpdateTime(); if (Get<StackPanel>("PageDrives").IsVisible) DrivesPage(); double[] v = { r.Cpu, r.MemoryUsed / r.MemoryTotal * 100, r.Gpu, r.Vram, r.DiskRead + r.DiskWrite, r.Down + r.Up }; for (int i = 0; i < 6; i++) { past[i].Add(v[i]); if (past[i].Count > 1800) past[i].RemoveAt(0); }
-            Text("Now0").Text = Percent(r.Cpu); Text("Sub0").Text = double.IsNaN(r.CpuGHz) ? " " : r.CpuGHz.ToString("0.00") + " GHz"; Text("Now1").Text = Percent(v[1]); Text("Sub1").Text = Gb(r.MemoryUsed) + " of " + Gb(r.MemoryTotal);
+            now = r; if (DateTime.Today != log.Day && (session == null || !started)) { try { log.Turn(DateTime.Now); } catch (Exception e) { App.Log("a new day: " + e.Message); } Warnings(); Writes(); } gazer.Take(r); if (r.Card != null) { cards.Take(r.Card, r.Vram, DateTime.Now, Front); CardWatch(); if (Shown && Get<StackPanel>("PageCard").IsVisible) CardPage(); } WeatherTime(); UpdateTime(); if (Shown && Get<StackPanel>("PageDrives").IsVisible) DrivesPage(); double[] v = { r.Cpu, r.MemoryUsed / r.MemoryTotal * 100, r.Gpu, r.Vram, r.DiskRead + r.DiskWrite, r.Down + r.Up }; for (int i = 0; i < 6; i++) { past[i].Add(v[i]); if (past[i].Count > 1800) past[i].RemoveAt(0); }
+            if (!Shown) return; ShowNow(); if (metric >= 0 && Get<StackPanel>("PageOverview").IsVisible) DrawGraph();
+        }
+        void ShowNow()
+        {
+            Reading r = now; double mem = r.MemoryUsed / r.MemoryTotal * 100, disk = r.DiskRead + r.DiskWrite, net = r.Down + r.Up;
+            Text("Now0").Text = Percent(r.Cpu); Text("Sub0").Text = double.IsNaN(r.CpuGHz) ? " " : r.CpuGHz.ToString("0.00") + " GHz"; Text("Now1").Text = Percent(mem); Text("Sub1").Text = Gb(r.MemoryUsed) + " of " + Gb(r.MemoryTotal);
             Text("Now2").Text = Percent(r.Gpu); Text("Sub2").Text = double.IsNaN(r.Heat) ? "Busiest part of the card" : r.Heat.ToString("0") + " °C"; Text("Now3").Text = Gb(r.Vram); Text("Sub3").Text = double.IsNaN(r.VramTotal) ? " " : "of " + Gb(r.VramTotal);
-            Text("Now4").Text = Rate(v[4]); Text("Sub4").Text = "Read " + Rate(r.DiskRead) + ", write " + Rate(r.DiskWrite); Text("Now5").Text = Rate(v[5]); Text("Sub5").Text = "Down " + Rate(r.Down) + ", up " + Rate(r.Up);
+            Text("Now4").Text = Rate(disk); Text("Sub4").Text = "Read " + Rate(r.DiskRead) + ", write " + Rate(r.DiskWrite); Text("Now5").Text = Rate(net); Text("Sub5").Text = "Down " + Rate(r.Down) + ", up " + Rate(r.Up);
             using (Process me = Process.GetCurrentProcess()) { TimeSpan t = me.TotalProcessorTime; load = load * 0.7 + 0.3 * 100 * (t - cpu).TotalSeconds / Math.Max(0.1, cpuClock.Elapsed.TotalSeconds) / Environment.ProcessorCount; cpu = t; cpuClock.Restart(); Text("Foot").Text = "This app is using " + load.ToString("0.0") + "% of the processor and " + (me.PrivateMemorySize64 / 1e6).ToString("0") + " MB of memory" + helperUse; }
-            if (metric >= 0 && Window.IsVisible) DrawGraph();
         }
         static double Nice(double v) { if (!(v > 0)) return 1e6; double p = Math.Pow(10, Math.Floor(Math.Log10(v))); foreach (double m in new double[] { 1, 2, 5, 10 }) if (v <= m * p) return Math.Max(1e6, m * p); return v; }
         void DrawGraph()
@@ -222,7 +228,7 @@ namespace Observatory
 
         // ---- VRAM
         const string Rest0 = "Windows and the driver"; static string Mb(double v) { return double.IsNaN(v) ? "–" : Math.Abs(v) >= 1000 * 1048576.0 ? (v / 1073741824).ToString("0.0") + " GB" : (v / 1048576).ToString("0") + " MB"; }
-        void CardFeed() { meters.WantCard = Get<StackPanel>("PageCard").IsVisible; meters.WantHeat = Get<StackPanel>("PageOverview").IsVisible || gazer != null && gazer.Visible && !gazer.Covered && !gazer.Asleep && star.Open("system"); }
+        void CardFeed() { meters.WantCard = Shown && Get<StackPanel>("PageCard").IsVisible; meters.WantHeat = Shown && Get<StackPanel>("PageOverview").IsVisible || gazer != null && gazer.Visible && !gazer.Covered && !gazer.Asleep && star.Open("system"); }
         void CardPage()
         {
             List<CardApp> all = cards.Apps.Values.Where(a => a.Now >= 1048576).OrderByDescending(a => a.Now).ToList(); CardApp one; if (cardApp == null || !cards.Apps.TryGetValue(cardApp, out one)) { one = null; cardApp = null; }

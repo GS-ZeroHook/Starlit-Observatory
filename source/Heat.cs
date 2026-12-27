@@ -18,11 +18,12 @@ namespace Observatory
             if (never) return double.NaN;
             try
             {
-                if (!ready) { if (DateTime.UtcNow < next) return double.NaN; next = DateTime.UtcNow.AddMinutes(1); if (nvmlInit_v2() != 0) return double.NaN; ready = true; if (nvmlDeviceGetHandleByIndex_v2(0, out card) != 0) { Dispose(); return double.NaN; } }
-                uint d; if (nvmlDeviceGetTemperature(card, 0, out d) == 0) return d > 0 && d < 150 ? d : double.NaN; Dispose(); return double.NaN;        // the driver was updated or restarted: start over in a minute
+                if (!ready) { if (DateTime.UtcNow < next) return double.NaN; next = DateTime.UtcNow.AddMinutes(1); if (nvmlInit_v2() != 0) return double.NaN; ready = true; if (nvmlDeviceGetHandleByIndex_v2(0, out card) != 0) { Reset(); return double.NaN; } }
+                uint d; if (nvmlDeviceGetTemperature(card, 0, out d) == 0) return d > 0 && d < 150 ? d : double.NaN; next = DateTime.UtcNow.AddMinutes(1); Reset(); return double.NaN;        // the driver was updated or restarted: start over in a minute
             }
             catch (DllNotFoundException) { never = true; } catch (EntryPointNotFoundException) { never = true; } catch (BadImageFormatException) { never = true; } return double.NaN;
         }
-        public void Dispose() { if (ready) { ready = false; nvmlShutdown(); } }
+        void Reset() { if (ready) { ready = false; card = IntPtr.Zero; nvmlShutdown(); } }
+        public void Dispose() { if (ready) { next = DateTime.MinValue; Reset(); } }
     }
 }

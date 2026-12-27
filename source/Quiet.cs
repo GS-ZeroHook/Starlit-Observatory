@@ -26,6 +26,8 @@ namespace Observatory
         [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int what, out Wallpaper.Box value, int size);
         [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
         const int Layered = 0x80000, Through = 0x20, Tool = 0x80, NoFocus = 0x08000000;
+        static readonly uint Self = SelfId();
+        static uint SelfId() { using (System.Diagnostics.Process p = System.Diagnostics.Process.GetCurrentProcess()) return (uint)p.Id; }
 
         static bool There(IntPtr h) { if (!IsWindowVisible(h) || IsIconic(h)) return false; int cloaked; try { return DwmGetWindowAttribute(h, 14, out cloaked, 4) != 0 || cloaked == 0; } catch (DllNotFoundException) { return true; } catch (EntryPointNotFoundException) { return true; } }        // cloaked: on another virtual desktop, or an app that Windows keeps ready
         static Rect Of(IntPtr h)        // without the invisible border that windows have for resizing
@@ -68,9 +70,9 @@ namespace Observatory
         public static bool FullScreen()
         {
             int state; try { if (SHQueryUserNotificationState(out state) == 0 && state == 3) return true; } catch (EntryPointNotFoundException) { }
-            uint me = (uint)System.Diagnostics.Process.GetCurrentProcess().Id, whose; IntPtr h = GetTopWindow(IntPtr.Zero); for (int i = 0; h != IntPtr.Zero && i < 5000; i++, h = GetWindow(h, 2))
+            uint whose; IntPtr h = GetTopWindow(IntPtr.Zero); for (int i = 0; h != IntPtr.Zero && i < 5000; i++, h = GetWindow(h, 2))
             {
-                if (!There(h) || (Desk.GetWindowLong(h, -20) & (Through | Tool | NoFocus)) != 0 || (Desk.GetWindowLong(h, -16) & 0xC00000) == 0xC00000) continue; Rect r = Of(h); if (r.IsEmpty || r.Width < 600 || r.Height < 400) continue; GetWindowThreadProcessId(h, out whose); if (whose == me) continue;
+                if (!There(h) || (Desk.GetWindowLong(h, -20) & (Through | Tool | NoFocus)) != 0 || (Desk.GetWindowLong(h, -16) & 0xC00000) == 0xC00000) continue; Rect r = Of(h); if (r.IsEmpty || r.Width < 600 || r.Height < 400) continue; GetWindowThreadProcessId(h, out whose); if (whose == Self) continue;
                 Desk.Screen s = Desk.ScreenAt(r); if (s == null || r.Left > s.Area.Left || r.Top > s.Area.Top || r.Right < s.Area.Right || r.Bottom < s.Area.Bottom || Desktop(Class(h))) continue; return true;
             }
             return false;
@@ -92,7 +94,7 @@ namespace Observatory
         void HideForAnHour() { hiddenUntil = DateTime.UtcNow.AddHours(1); StarNow(); }
         string QuietLook()        // away from the window's own thread
         {
-            string mode = quietMode; if (mode == "fullscreen") return Sight.FullScreen() ? "a full-screen app" : null; string[] list = quietList; if (mode != "programs" || list.Length == 0) return null; HashSet<string> run = names.Names(); return list.FirstOrDefault(n => run.Contains(n));
+            if (!star.Shown) return null; string mode = quietMode; if (mode == "fullscreen") return Sight.FullScreen() ? "a full-screen app" : null; string[] list = quietList; if (mode != "programs" || list.Length == 0) return null; HashSet<string> run = names.Names(); return list.FirstOrDefault(n => run.Contains(n));
         }
         void QuietTook(string found) { if (found == quietFor && (hiddenUntil == DateTime.MinValue || Resting)) return; if (!Resting) hiddenUntil = DateTime.MinValue; quietFor = found; StarNow(); }
         void StarAway()
