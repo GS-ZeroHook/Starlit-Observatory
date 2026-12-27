@@ -39,17 +39,29 @@ namespace Observatory
             keep = OnEvent; IntPtr log = Marshal.AllocHGlobal(448); for (int i = 0; i < 448; i += 8) Marshal.WriteInt64(log, i, 0);
             IntPtr text = Marshal.StringToHGlobalUni(name); Marshal.WriteIntPtr(log, 8, text); Marshal.WriteInt32(log, 28, 0x100 | 0x10000000); Marshal.WriteIntPtr(log, 424, Marshal.GetFunctionPointerForDelegate(keep));
             ulong reader = OpenTrace(log); int last = Marshal.GetLastWin32Error();
-            if (reader == ulong.MaxValue) { Problem = "Windows would not open the trace (error " + last + ")"; Stop(); return false; }
+            if (reader == ulong.MaxValue) { Problem = "Windows would not open the trace (error " + last + ")"; Marshal.FreeHGlobal(log); Marshal.FreeHGlobal(text); Stop(); return false; }
             thread = new Thread(delegate() { int e = ProcessTrace(new ulong[] { reader }, 1, IntPtr.Zero, IntPtr.Zero); if (e != 0) Problem = "tracing stopped (error " + e + ")"; CloseTrace(reader); Marshal.FreeHGlobal(log); Marshal.FreeHGlobal(text); });
-            thread.IsBackground = true; thread.Name = name; thread.Start(); return true;
+            thread.IsBackground = true; thread.Priority = ThreadPriority.BelowNormal; thread.Name = name; thread.Start(); return true;
         }
         public bool Running { get { return thread != null && thread.IsAlive; } }
+        static Guid ReadGuid(IntPtr p)
+        {
+            return new Guid(Marshal.ReadInt32(p, 0), Marshal.ReadInt16(p, 4), Marshal.ReadInt16(p, 6),
+                Marshal.ReadByte(p, 8), Marshal.ReadByte(p, 9), Marshal.ReadByte(p, 10), Marshal.ReadByte(p, 11),
+                Marshal.ReadByte(p, 12), Marshal.ReadByte(p, 13), Marshal.ReadByte(p, 14), Marshal.ReadByte(p, 15));
+        }
         void OnEvent(IntPtr r)
         {
-            try { sink((Guid)Marshal.PtrToStructure(new IntPtr(r.ToInt64() + 24), typeof(Guid)), Marshal.ReadByte(r, 45), Marshal.ReadByte(r, 42), Marshal.ReadInt32(r, 12), Marshal.ReadInt32(r, 8), Marshal.ReadIntPtr(r, 96), (ushort)Marshal.ReadInt16(r, 86)); }
+            try { sink(ReadGuid(new IntPtr(r.ToInt64() + 24)), Marshal.ReadByte(r, 45), Marshal.ReadByte(r, 42), Marshal.ReadInt32(r, 12), Marshal.ReadInt32(r, 8), Marshal.ReadIntPtr(r, 96), (ushort)Marshal.ReadInt16(r, 86)); }
             catch (Exception e) { if (Problem == null) Problem = "an event could not be read: " + e.Message; }
         }
         public long Lost() { IntPtr p = Properties(0); try { return ControlTrace(session, null, p, 0) == 0 ? Math.Max((uint)Marshal.ReadInt32(p, 88), (uint)Marshal.ReadInt32(p, 100)) : 0; } finally { Marshal.FreeHGlobal(p); } }        // events that Windows had to drop because nobody could keep up
+        public static void StopByName(string sessionName)
+        {
+            const int size = 120 + 2048; IntPtr p = Marshal.AllocHGlobal(size);
+            try { for (int i = 0; i < size; i += 8) Marshal.WriteInt64(p, i, 0); Marshal.WriteInt32(p, 0, size); Marshal.WriteInt32(p, 44, 0x20000); Marshal.WriteInt32(p, 116, 120); ControlTrace(0, sessionName, p, 1); }
+            finally { Marshal.FreeHGlobal(p); }
+        }
         public void Stop()
         {
             IntPtr p = Properties(0); ControlTrace(session, null, p, 1); Marshal.FreeHGlobal(p);
@@ -60,12 +72,20 @@ namespace Observatory
     public class WriteTracker
     {
         public readonly Tally Tally; readonly Trace main; readonly object gate = new object(); readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew(); double lastNames = -1000;
+        static bool Wants(Guid k, int op)
+        {
+            if (k == Tally.FileIo) return op == 0 || op == 32 || op == 35 || op == 36 || op == 64 || op == 66 || op == 68;
+            if (k == Tally.DiskIo) return op == 11;
+            if (k == Tally.ThreadGuid || k == Tally.ProcessGuid) return op == 1 || op == 3;
+            return false;
+        }
         public WriteTracker()
         {
+            Paths.RefreshIfNeeded();
             Tally = new Tally(Paths.Friendly, Paths.DriveOfDisk);
             foreach (System.Diagnostics.Process p in System.Diagnostics.Process.GetProcesses()) { Tally.NameProcess(p.Id, p.ProcessName + ".exe"); p.Dispose(); }
             main = new Trace("StarlitObservatoryWrites", new Guid("6b1f2f0e-6f0f-4d51-9c57-3a1f6b0e7d21"), Trace.Processes | Trace.Threads | Trace.Disks | Trace.FileNames | Trace.FileActivity, 32,
-                delegate(Guid k, int op, int v, int pid, int tid, IntPtr d, int n) { lock (gate) { Tally.Clock = clock.Elapsed.TotalSeconds; Tally.Add(k, op, v, pid, tid, d, n); } });
+                delegate(Guid k, int op, int v, int pid, int tid, IntPtr d, int n) { if (!Wants(k, op)) return; lock (gate) { Tally.Clock = clock.Elapsed.TotalSeconds; Tally.Add(k, op, v, pid, tid, d, n); } });
         }
         public bool Start() { return main.Start(); }
         public void Stop() { main.Stop(); }
@@ -76,12 +96,13 @@ namespace Observatory
         // Files that were already open when tracking began have no name yet. Starting and stopping a second, short trace makes Windows list every open file.
         public void FindNames()
         {
+            Paths.RefreshIfNeeded();
             double now = clock.Elapsed.TotalSeconds; lock (gate) if (now - lastNames < 60 || Tally.Nameless() < 1e6 && lastNames > 0) return; lastNames = now;
             Trace t = new Trace("StarlitObservatoryNames", new Guid("b7a1c4de-52f0-4c0b-8f1e-2a86d1e0c9a4"), Trace.Disks | Trace.FileNames, 64,
                 delegate(Guid k, int op, int v, int pid, int tid, IntPtr d, int n) { if (k != Tally.FileIo || op != 36 && op != 0 || n < 10) return; ulong key = (ulong)Marshal.ReadInt64(d, 0); lock (gate) { if (!Tally.Wants(key)) return; string s = Marshal.PtrToStringUni(new IntPtr(d.ToInt64() + 8), (n - 8) / 2); int z = s.IndexOf('\0'); Tally.Found(key, z < 0 ? s : s.Substring(0, z)); } });
             if (t.Start()) t.Stop();
         }
-        public void Snapshot(out List<Total> apps, out List<FileTotal> files, int most) { lock (gate) { Tally.Clock = clock.Elapsed.TotalSeconds; Tally.Snapshot(out apps, out files, most); } }
+        public void Snapshot(out List<Total> apps, out List<FileTotal> files, int most) { Paths.RefreshIfNeeded(); lock (gate) { Tally.Clock = clock.Elapsed.TotalSeconds; Tally.Snapshot(out apps, out files, most); } }
     }
 
     public static class Paths
@@ -90,8 +111,9 @@ namespace Observatory
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateFile(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(IntPtr h, uint code, IntPtr input, int inSize, byte[] output, int outSize, out int got, IntPtr overlapped);
         [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-        static List<KeyValuePair<string, string>> volumes; static Dictionary<int, string> disks; static DateTime read;
-        static void Read()
+        class Map { public List<KeyValuePair<string, string>> Volumes; public Dictionary<int, string> Disks; public DateTime Read; }
+        static volatile Map current; static readonly object refreshGate = new object();
+        static Map Build()
         {
             List<KeyValuePair<string, string>> v = new List<KeyValuePair<string, string>>(); Dictionary<int, string> d = new Dictionary<int, string>();
             for (char c = 'A'; c <= 'Z'; c++)
@@ -101,10 +123,28 @@ namespace Observatory
                 byte[] o = new byte[16]; int got; if (DeviceIoControl(h, 0x2D1080, IntPtr.Zero, 0, o, 16, out got, IntPtr.Zero) && got >= 12 && BitConverter.ToInt32(o, 0) == 7) { int n = BitConverter.ToInt32(o, 4); if (!d.ContainsKey(n)) d[n] = c + ":"; }
                 CloseHandle(h);
             }
-            v.Sort(delegate(KeyValuePair<string, string> a, KeyValuePair<string, string> b) { return b.Key.Length.CompareTo(a.Key.Length); }); volumes = v; disks = d; read = DateTime.UtcNow;
+            v.Sort(delegate(KeyValuePair<string, string> a, KeyValuePair<string, string> b) { return b.Key.Length.CompareTo(a.Key.Length); });
+            return new Map { Volumes = v, Disks = d, Read = DateTime.UtcNow };
         }
-        static void Fresh() { if (volumes == null || DateTime.UtcNow - read > TimeSpan.FromMinutes(5)) Read(); }        // drives can be plugged in later
-        public static string Friendly(string path) { Fresh(); foreach (KeyValuePair<string, string> v in volumes) if (path.StartsWith(v.Key + "\\", StringComparison.OrdinalIgnoreCase)) return v.Value + path.Substring(v.Key.Length); return path; }
-        public static string DriveOfDisk(int disk) { Fresh(); string s; return disks.TryGetValue(disk, out s) ? s : "Other"; }
+        public static void RefreshIfNeeded()
+        {
+            Map m = current; if (m != null && DateTime.UtcNow - m.Read <= TimeSpan.FromMinutes(5)) return;
+            lock (refreshGate)
+            {
+                m = current; if (m != null && DateTime.UtcNow - m.Read <= TimeSpan.FromMinutes(5)) return;
+                current = Build();
+            }
+        }
+        public static string Friendly(string path)
+        {
+            Map m = current; if (m == null) { RefreshIfNeeded(); m = current; }
+            foreach (KeyValuePair<string, string> v in m.Volumes) if (path.StartsWith(v.Key + "\\", StringComparison.OrdinalIgnoreCase)) return v.Value + path.Substring(v.Key.Length);
+            return path;
+        }
+        public static string DriveOfDisk(int disk)
+        {
+            Map m = current; if (m == null) { RefreshIfNeeded(); m = current; }
+            string s; return m.Disks.TryGetValue(disk, out s) ? s : "Other";
+        }
     }
 }

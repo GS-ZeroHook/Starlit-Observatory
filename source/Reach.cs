@@ -34,7 +34,7 @@ namespace Observatory
         // ---- straight from the drive
         public static long Pieces(byte[] answer, int got, List<Piece> to)        // Windows' list of where a file sits; returns where the next list starts
         {
-            if (got < 16) throw new IOException("the drive map was cut short"); int count = BitConverter.ToInt32(answer, 0); long from = BitConverter.ToInt64(answer, 8);
+            if (got < 16) throw new IOException("the drive map was cut short"); int count = BitConverter.ToInt32(answer, 0); if (count <= 0) throw new IOException("the drive map was empty"); long from = BitConverter.ToInt64(answer, 8);
             for (int i = 0; i < count; i++) { int o = 16 + i * 16; if (o + 16 > got) throw new IOException("the drive map was cut short"); long next = BitConverter.ToInt64(answer, o); if (next <= from) throw new IOException("the drive map makes no sense"); to.Add(new Piece { From = from, To = next, At = BitConverter.ToInt64(answer, o + 8) }); from = next; }
             return from;
         }
@@ -56,7 +56,7 @@ namespace Observatory
         public static byte[] FromDrive(string path)
         {
             string root = Path.GetPathRoot(path); if ((File.GetAttributes(path) & (FileAttributes.Compressed | FileAttributes.Encrypted)) != 0) throw new IOException("the file is compressed or encrypted");
-            List<Piece> pieces = new List<Piece>(); long size, from = 0; uint sectors, bytes, x, y; if (!GetDiskFreeSpace(root, out sectors, out bytes, out x, out y)) throw new Win32Exception(); int cluster = checked((int)(sectors * bytes));
+            List<Piece> pieces = new List<Piece>(); long size, from = 0; uint sectors, bytes, x, y; if (!GetDiskFreeSpace(root, out sectors, out bytes, out x, out y)) throw new Win32Exception(); if (sectors == 0 || bytes == 0) throw new IOException("unknown cluster size"); int cluster = checked((int)(sectors * bytes));
             using (SafeFileHandle f = CreateFile(path, 0x80, 7, IntPtr.Zero, 3, 0, IntPtr.Zero))        // 0x80: asks only where the file is and how big, which a lock does not prevent
             {
                 if (f.IsInvalid) throw new Win32Exception(); if (!GetFileSizeEx(f, out size)) throw new Win32Exception(); if (size <= 0 || size > Most) throw new IOException("unexpected size " + size);
@@ -73,10 +73,12 @@ namespace Observatory
         public static byte[] WithTool(string path)
         {
             string copy = Path.Combine(Path.GetTempPath(), "observatory-" + Guid.NewGuid().ToString("N") + ".tmp");
+            long len = -1; try { len = new FileInfo(path).Length; } catch { }
+            if (len > Most) throw new IOException("the file is too big");
             try
             {
-                ProcessStartInfo s = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "esentutl.exe"), "/y \"" + path + "\" /vss /d \"" + copy + "\"") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
-                using (Process p = Process.Start(s)) { p.StandardOutput.ReadToEnd(); p.WaitForExit(); if (p.ExitCode != 0 || !File.Exists(copy)) throw new IOException("esentutl answered " + p.ExitCode); } return Normally(copy);
+                ProcessStartInfo s = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "esentutl.exe"), "/y \"" + path + "\" /vss /d \"" + copy + "\"") { UseShellExecute = false, CreateNoWindow = true };
+                using (Process p = Process.Start(s)) { if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } throw new IOException("esentutl timed out"); } if (p.ExitCode != 0 || !File.Exists(copy)) throw new IOException("esentutl answered " + p.ExitCode); } return Normally(copy);
             }
             finally { foreach (string f in new string[] { copy, Path.ChangeExtension(copy, ".jfm") }) try { if (File.Exists(f)) File.Delete(f); } catch { } }
         }

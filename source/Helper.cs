@@ -62,7 +62,9 @@ namespace Observatory
                     o.Add("NOTE\t" + way[i] + " gave " + rows.Count + " records in " + t.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture) + " s, " + skipped + " pages skipped" + (twice > 0 ? ", " + twice + " counted twice by Windows" : "") + (refused.Count > 0 ? ". Before that: " + Clean(string.Join("; ", refused.ToArray())) : "")); o.Add("HEND\t"); minutes = i == 2 ? 720 : 60; return o;
                 }
                 catch (Exception e) { refused.Add(way[i] + ": " + e.Message); }
-            minutes = 10; return new List<string> { "HEND\t" + Clean(string.Join("; ", refused.ToArray())) };
+            string msg = string.Join("; ", refused.ToArray());
+            minutes = msg.Contains("too big") || msg.Contains("compressed or encrypted") ? 720 : 60;
+            return new List<string> { "HEND\t" + Clean(msg) };
         }
         // Work done through a right-click menu is charged both to the app that did it and to another app in the same menu, with nearly the same figures. Only one is kept.
         public static int DropTwins(List<HistoryRow> rows)

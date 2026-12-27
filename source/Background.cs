@@ -20,7 +20,7 @@ namespace Observatory
 {
     public static class Background
     {
-        public const int Version = 2;        // raise this when the tracker itself changes; the window then offers to update it
+        public const int Version = 3;        // raise this when the tracker itself changes; the window then offers to update it
         const string Task = "Starlit Observatory Tracker", Alone = @"Global\StarlitObservatory.Tracker", End = @"Global\StarlitObservatory.Tracker.End";
 #if DEMO
         public static string Folder { get { return Path.Combine(App.DataFolder(), "DemoTracker"); } }
@@ -88,6 +88,7 @@ namespace Observatory
         {
             try { using (EventWaitHandle e = EventWaitHandle.OpenExisting(End, EventWaitHandleRights.Modify)) e.Set(); } catch (WaitHandleCannotBeOpenedException) { } catch (UnauthorizedAccessException) { } for (int i = 0; i < 50 && Running(); i++) Thread.Sleep(200);
             foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Exe))) using (p) try { if (string.Equals(p.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(5000); } } catch (Win32Exception) { } catch (InvalidOperationException) { }        // only if asking did not help
+            Trace.StopByName("StarlitObservatoryWrites"); Trace.StopByName("StarlitObservatoryNames");
         }
 
         // ---- the tracker
@@ -100,7 +101,7 @@ namespace Observatory
         static readonly object gate = new object(); static ISource source; static DayLog log; static string trouble; static volatile bool ending; static DateTime began;
         public static int Run()
         {
-            AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Note("CRASH " + e.ExceptionObject); }; string sid = Me(); EventWaitHandleSecurity only = new EventWaitHandleSecurity(); only.AddAccessRule(new EventWaitHandleAccessRule(Admins(), EventWaitHandleRights.FullControl, AccessControlType.Allow)); bool first, made;
+            AppDomain.CurrentDomain.UnhandledException += delegate(object o, UnhandledExceptionEventArgs e) { Note("CRASH " + e.ExceptionObject); try { Trace.StopByName("StarlitObservatoryWrites"); Trace.StopByName("StarlitObservatoryNames"); } catch { } }; string sid = Me(); EventWaitHandleSecurity only = new EventWaitHandleSecurity(); only.AddAccessRule(new EventWaitHandleAccessRule(Admins(), EventWaitHandleRights.FullControl, AccessControlType.Allow)); bool first, made;
             using (Mutex alone = new Mutex(false, Alone, out first)) using (EventWaitHandle end = new EventWaitHandle(false, EventResetMode.ManualReset, End, out made, only))
             {
                 if (!first) return 0; began = DateTime.Now; log = new DayLog(Days, DateTime.Now); Microsoft.Win32.SessionEndingEventHandler bye = delegate { Keep(true); }; Microsoft.Win32.SystemEvents.SessionEnding += bye;
