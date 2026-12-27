@@ -9,32 +9,37 @@ namespace Observatory
 {
     public class Use { public string App; public double Amount; }
 
-    public class Busy
+    public class Busy : IDisposable
     {
         [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr to, int size, out int needed);
         class One { public int Id; public string App; public long Time, Memory; }
-        Dictionary<int, One> before; readonly Stopwatch clock = new Stopwatch(); int room = 1 << 20;
+        Dictionary<int, One> before; readonly Stopwatch clock = new Stopwatch(); readonly object gate = new object(); IntPtr buf; int cap, room = 1 << 20; bool gone;
 
         List<One> Read()
         {
-            for (int tries = 0; tries < 6; tries++)
+            lock (gate)
             {
-                IntPtr p = Marshal.AllocHGlobal(room);
-                try
+                if (gone) return null;
+                for (int tries = 0; tries < 6; tries++)
                 {
-                    int needed, e = NtQuerySystemInformation(5, p, room, out needed); if (e == unchecked((int)0xC0000004)) { room = Math.Max(room * 2, needed + 65536); continue; } if (e != 0) return null;
+                    if (buf == IntPtr.Zero || cap < room)
+                    {
+                        if (buf != IntPtr.Zero) { Marshal.FreeHGlobal(buf); buf = IntPtr.Zero; cap = 0; }
+                        buf = Marshal.AllocHGlobal(room); cap = room;
+                    }
+                    int needed, e = NtQuerySystemInformation(5, buf, cap, out needed); if (e == unchecked((int)0xC0000004)) { room = Math.Max(room * 2, needed + 65536); continue; } if (e != 0) return null;
                     List<One> o = new List<One>(); int at = 0;
                     while (true)
                     {
-                        IntPtr r = new IntPtr(p.ToInt64() + at); int next = Marshal.ReadInt32(r), length = (ushort)Marshal.ReadInt16(r, 56), id = (int)Marshal.ReadInt64(r, 80); IntPtr name = Marshal.ReadIntPtr(r, 64);
+                        IntPtr r = new IntPtr(buf.ToInt64() + at); int next = Marshal.ReadInt32(r), length = (ushort)Marshal.ReadInt16(r, 56), id = (int)Marshal.ReadInt64(r, 80); IntPtr name = Marshal.ReadIntPtr(r, 64);
                         if (id != 0) { long mine = Marshal.ReadInt64(r, 8); string n = length > 0 && name != IntPtr.Zero ? Marshal.PtrToStringUni(name, length / 2) : "Windows"; o.Add(new One { Id = id, App = id == 4 ? "Windows" : n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n, Time = Marshal.ReadInt64(r, 40) + Marshal.ReadInt64(r, 48), Memory = mine > 0 ? mine : Marshal.ReadInt64(r, 144) }); }
                         if (next == 0) return o; at += next;
                     }
                 }
-                finally { Marshal.FreeHGlobal(p); }
+                return null;
             }
-            return null;
         }
+        public void Dispose() { lock (gate) { gone = true; if (buf != IntPtr.Zero) { Marshal.FreeHGlobal(buf); buf = IntPtr.Zero; cap = 0; } } }
         // The names of the programs that are running, or of those among them that are asked for, such as "game.exe".
         public HashSet<string> Names() { return Names(null); }
         public HashSet<string> Names(HashSet<int> only) { List<One> all = Read(); return new HashSet<string>(all == null ? new string[0] : all.Where(o => only == null || only.Contains(o.Id)).Select(o => o.App + ".exe"), StringComparer.OrdinalIgnoreCase); }

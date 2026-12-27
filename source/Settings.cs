@@ -39,7 +39,7 @@ namespace Observatory
     {
         public static readonly string[] Keys = { "clock", "weather", "system", "network", "servers", "drives", "top", "writes" };
         public static string NameOf(string key) { return key == "clock" ? "Clock and date" : key == "weather" ? "Weather" : key == "system" ? "Processor, memory and graphics" : key == "network" ? "Network" : key == "servers" ? "Servers" : key == "drives" ? "Drives" : key == "top" ? "Top processes" : "Write Trails"; }
-        public bool Shown, Locked, Moving, Hover, Top, Through; public int Solid, Frost, Size;        // Through: clicks go to what is behind it, only while it is on top. Size: of the text and everything with it, in percent
+        public volatile bool Shown; public bool Locked, Moving, Hover, Top, Through; public int Solid, Frost, Size;        // Through: clicks go to what is behind it, only while it is on top. Size: of the text and everything with it, in percent
         public static readonly int[] Sizes = { 85, 100, 115, 130, 150 }; public static readonly string[] SizeNames = { "Small", "Normal", "Large", "Larger", "Largest" }; public bool Ghost { get { return Top && Through; } }
         public List<string> Order; public HashSet<string> On, Folded;
         public StarOptions()

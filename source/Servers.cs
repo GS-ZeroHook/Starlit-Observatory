@@ -85,10 +85,10 @@ namespace Observatory
             for (int i = 0; i < all.Count; i++) for (int j = 0; j < all[i].Value.Length; j++)
                 {
                     int a = i, b = j; IPAddress ip; TcpClient c = IPAddress.TryParse(all[i].Key, out ip) && ip.AddressFamily == AddressFamily.InterNetworkV6 ? new TcpClient(AddressFamily.InterNetworkV6) : new TcpClient(); open.Add(c); double from = t.Elapsed.TotalMilliseconds;
-                    AsyncCallback heard = delegate(IAsyncResult r) { double ms = -1; try { c.EndConnect(r); ms = t.Elapsed.TotalMilliseconds - from; } catch (SocketException) { } catch (ObjectDisposedException) { } catch (NullReferenceException) { } catch (InvalidOperationException) { } lock (o) { if (!over) o[a][b] = ms; if (--left == 0) done.Set(); } };
-                    try { c.BeginConnect(all[i].Key, all[i].Value[j], heard, null); } catch (Exception e) { if (!(e is SocketException || e is ArgumentException || e is InvalidOperationException)) throw; lock (o) if (--left == 0) done.Set(); }
+                    AsyncCallback heard = delegate(IAsyncResult r) { double ms = -1; try { c.EndConnect(r); ms = t.Elapsed.TotalMilliseconds - from; } catch (SocketException) { } catch (ObjectDisposedException) { } catch (NullReferenceException) { } catch (InvalidOperationException) { } lock (o) { if (!over) { o[a][b] = ms; if (--left == 0) done.Set(); } } };
+                    try { c.BeginConnect(all[i].Key, all[i].Value[j], heard, null); } catch (Exception e) { if (!(e is SocketException || e is ArgumentException || e is InvalidOperationException)) throw; lock (o) { if (!over && --left == 0) done.Set(); } }
                 }
-            done.WaitOne(wait); double[][] copy; lock (o) { over = true; copy = o.Select(x => (double[])x.Clone()).ToArray(); } foreach (TcpClient c in open) try { c.Close(); } catch (SocketException) { } return copy;
+            done.WaitOne(wait); double[][] copy; lock (o) { over = true; copy = o.Select(x => (double[])x.Clone()).ToArray(); } done.Dispose(); foreach (TcpClient c in open) try { c.Close(); } catch (SocketException) { } return copy;
         }
 
         // ---- opening
@@ -110,7 +110,7 @@ namespace Observatory
     public partial class Hub
     {
         List<Server> servers = new List<Server>(); Server editing, draft; bool asking; DateTime askNext, askedLast, calmUntil; readonly DispatcherTimer askTime = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
-        bool Watched { get { return servers.Count > 0 && star.On.Contains("servers") && (star.Shown || Window.IsVisible || servers.Any(s => s.Tell)); } }
+        bool Watched { get { return servers.Count > 0 && star.On.Contains("servers") && (star.Shown || Shown || servers.Any(s => s.Tell)); } }
         readonly Uptime uptime = new Uptime(Path.Combine(App.DataFolder(), "server-history.txt")); bool checking;
         void CheckServers() { if (servers.Count == 0 || checking) return; checking = true; askNext = DateTime.MinValue; gazer.Checking = true; ServerStates(); AskServers(); if (!asking) Checked(); }        // by hand; when a round is on its way already, its answer will do
         void Checked() { if (!checking) return; checking = gazer.Checking = false; ServerStates(); }
